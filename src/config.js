@@ -48,9 +48,17 @@ export const PHYSICS = {
 
 export const RENDER = {
   pointSize: 0.11,      // world units
+  aperture: 0.16,       // depth-of-field blur, px per world unit of defocus (at 1x DPR)
+  trails: 0.86,         // motion-trail persistence at full strength
   bloom: { strength: 0.55, radius: 0.45, threshold: 0.06 },
   cameraZ: 42,
   fov: 60,
+};
+
+/** Modes beyond the eight shapes. */
+export const SPECIAL = {
+  AVATAR: { id: 'AVATAR', label: 'You', palette: { a: '#64ffda', b: '#40c4ff', hot: '#ffffff' } },
+  TEXT:   { id: 'TEXT',   label: 'Text', palette: { a: '#ff80ab', b: '#82b1ff', hot: '#ffffff' } },
 };
 
 /** Idle time before shapes start cycling on their own, and the cycle period. */

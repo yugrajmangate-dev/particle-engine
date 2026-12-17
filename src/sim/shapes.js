@@ -1,6 +1,7 @@
 /**
  * Shape target generators. Each returns a Float32Array of `count * 4`
- * (x, y, z, 1) in shape-local space, roughly within a radius of 16 units.
+ * (x, y, z, emphasis) in shape-local space, roughly within a radius of 16 units.
+ * Emphasis (0..1) brightens structural points: edges, rungs, cores.
  * Pure and deterministic (seeded), so they can be tested under node.
  */
 
@@ -64,11 +65,13 @@ const generators = {
       c[(axis + 1) % 3] = u;
       c[(axis + 2) % 3] = v;
       // pull ~15% of points onto edges so the silhouette reads crisply
+      let emph = 0;
       if (rand() < 0.15) {
         const k = (axis + 1 + (rand() < 0.5 ? 0 : 1)) % 3;
         c[k] = Math.sign(c[k] || 1) * h;
+        emph = 0.7;
       }
-      buf[o] = c[0]; buf[o + 1] = c[1]; buf[o + 2] = c[2];
+      buf[o] = c[0]; buf[o + 1] = c[1]; buf[o + 2] = c[2]; buf[o + 3] = emph;
     }
   },
 
@@ -109,6 +112,7 @@ const generators = {
         buf[o]     = Math.cos(a) * radius * s + gauss(rand) * 0.12;
         buf[o + 1] = (t - 0.5) * length + gauss(rand) * 0.12;
         buf[o + 2] = Math.sin(a) * radius * s + gauss(rand) * 0.12;
+        buf[o + 3] = 0.6;
       }
     }
   },
@@ -148,6 +152,7 @@ const generators = {
         buf[o]     = r * Math.sin(ph) * Math.cos(th);
         buf[o + 1] = r * Math.cos(ph) * 0.6;
         buf[o + 2] = r * Math.sin(ph) * Math.sin(th);
+        buf[o + 3] = 0.5;
         continue;
       }
       // logarithmic spiral arms; scatter grows with radius
@@ -218,7 +223,6 @@ export function generateShape(id, count, seed = 1337) {
   if (!gen) throw new Error(`Unknown shape: ${id}`);
   const buf = new Float32Array(count * 4);
   gen(count, mulberry32(seed), buf);
-  for (let i = 0; i < count; i++) buf[i * 4 + 3] = 1;
 
   // Shuffle point order with a per-shape permutation, so neighbours in one
   // shape land far apart in the next: morphs swirl instead of sliding.
@@ -227,7 +231,7 @@ export function generateShape(id, count, seed = 1337) {
   const rand = mulberry32(h);
   for (let i = count - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < 4; k++) {
       const a = i * 4 + k, b = j * 4 + k;
       const t = buf[a]; buf[a] = buf[b]; buf[b] = t;
     }

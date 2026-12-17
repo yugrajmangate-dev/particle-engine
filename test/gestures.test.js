@@ -97,3 +97,33 @@ test('one-euro filter smooths jitter but converges', () => {
   for (let i = 60; i < 120; i++) out = f.filter(0.9, i / 30);
   assert.ok(Math.abs(out - 0.9) < 0.01, `did not converge: ${out}`);
 });
+
+/* ── Real MediaPipe landmarks extracted from photos (test/fixtures/hands.json) ── */
+import { readFileSync } from 'node:fs';
+const fixtures = JSON.parse(readFileSync(new URL('./fixtures/hands.json', import.meta.url)));
+const real = (name, i = 0) => {
+  const f = fixtures[name];
+  return [f.hands[i].landmarks.map(([x, y, z]) => ({ x, y, z })), f.width / f.height];
+};
+
+test('real photo: thumbs up', () => assert.equal(classifyGesture(...real('thumb_up')), 'THUMB_UP'));
+test('real photo: pointing', () => assert.equal(classifyGesture(...real('pointing_up')), 'POINT'));
+test('real photo: peace sign', () => assert.equal(classifyGesture(...real('victory')), 'PEACE'));
+test('real photo: fist is not mistaken for a pinch', () => {
+  // In a real fist the thumb tip rests ~0.19 palm-lengths from the index tip.
+  assert.equal(classifyGesture(...real('fist')), 'FIST');
+});
+test('real photo: two open hands, one upside down', () => {
+  assert.equal(classifyGesture(...real('right_hands', 0)), 'OPEN');
+  assert.equal(classifyGesture(...real('right_hands', 1)), 'OPEN');
+});
+
+test('pinch: thumb and a half-bent index touching', () => {
+  const lm = hand({ middle: true, ring: true, pinky: true }); // "OK" sign base
+  lm[6] = { x: 0.43, y: 0.55, z: 0 };
+  lm[7] = { x: 0.41, y: 0.51, z: 0 };
+  lm[8] = { x: 0.39, y: 0.52, z: 0 };
+  lm[3] = { x: 0.38, y: 0.62, z: 0 };
+  lm[4] = { x: 0.40, y: 0.53, z: 0 };
+  assert.equal(classifyGesture(lm), 'PINCH');
+});

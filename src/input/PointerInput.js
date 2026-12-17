@@ -1,11 +1,15 @@
 /**
  * Mouse / touch / pen input via Pointer Events.
  *
- * hover          → gentle stir around the cursor
- * hold (left)    → black hole
- * hold (right)   → repel blast
- * wheel / pinch  → zoom
+ * hover                     → gentle stir around the cursor
+ * drag                      → grab & spin the shape (with momentum)
+ * press and hold still      → black hole, which you can then drag around
+ * hold right / Shift + hold → repel blast
+ * wheel / two-finger pinch  → zoom
  */
+
+const HOLD_MS = 280;
+const DRAG_PX = 7;
 
 export class PointerInput {
   /** @param {HTMLElement} el surface receiving events (the canvas) */
@@ -14,9 +18,14 @@ export class PointerInput {
     this.present = false;
     this.x = 0.5;
     this.y = 0.5;
-    this.mode = 'hover';   // 'hover' | 'vortex' | 'repel'
+    /** 'hover' | 'pending' | 'rotate' | 'vortex' | 'repel' */
+    this.mode = 'hover';
     this.lastActivity = -Infinity;
     this.zoom = 1;
+    this._dragX = 0;
+    this._dragY = 0;
+    this._downAt = 0;
+    this._downPos = { x: 0, y: 0 };
     this._touches = new Map();
     this._pinchDist = 0;
 
@@ -25,7 +34,9 @@ export class PointerInput {
     el.addEventListener('pointerdown', (e) => this._down(e));
     window.addEventListener('pointerup', (e) => this._up(e));
     window.addEventListener('pointercancel', (e) => this._up(e));
-    el.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') this.present = false; });
+    el.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'mouse' && this.mode === 'hover') this.present = false;
+    });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -48,9 +59,19 @@ export class PointerInput {
       this._touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this._touches.size === 2) { this._pinch(); return; }
     }
+    const px = this.x, py = this.y;
     this._setPos(e);
     this.present = true;
     this._touch();
+
+    if (this.mode === 'pending') {
+      const dx = e.clientX - this._downPos.x, dy = e.clientY - this._downPos.y;
+      if (dx * dx + dy * dy > DRAG_PX * DRAG_PX) this.mode = 'rotate';
+    }
+    if (this.mode === 'rotate') {
+      this._dragX += this.x - px;
+      this._dragY += this.y - py;
+    }
   }
 
   _down(e) {
@@ -66,7 +87,9 @@ export class PointerInput {
     }
     this._setPos(e);
     this.present = true;
-    this.mode = e.button === 2 || e.shiftKey ? 'repel' : 'vortex';
+    this._downAt = performance.now();
+    this._downPos = { x: e.clientX, y: e.clientY };
+    this.mode = e.button === 2 || e.shiftKey ? 'repel' : 'pending';
     this._touch();
   }
 
@@ -89,6 +112,19 @@ export class PointerInput {
     this.zoom = clampZoom(this.zoom * (this._pinchDist / d));
     this._pinchDist = d;
     this._touch();
+  }
+
+  /** Per frame: promote a still press into a black hole. */
+  update(now = performance.now()) {
+    if (this.mode === 'pending' && now - this._downAt > HOLD_MS) this.mode = 'vortex';
+  }
+
+  /** Drag since last call, in screen fractions. */
+  takeDrag() {
+    const d = { x: this._dragX, y: this._dragY };
+    this._dragX = 0;
+    this._dragY = 0;
+    return d;
   }
 
   /** Seconds since the last pointer interaction. */

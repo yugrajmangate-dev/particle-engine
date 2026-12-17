@@ -10,7 +10,8 @@
 import { HandLandmarker, FaceLandmarker } from '@mediapipe/tasks-vision';
 import wasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
 import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
-import { classifyGesture, Stabilizer, OneEuro } from './gestures.js';
+import { classifyGesture, pinchPoint, Stabilizer, OneEuro } from './gestures.js';
+import { faceTrianglesFromEdges } from '../sim/avatarTopology.js';
 
 const MODELS = {
   hand: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
@@ -33,10 +34,14 @@ class HandSlot {
     this.lastSeen = 0;
     this.gesture = 'NONE';
     this.stable = new Stabilizer(4);
-    this.f = { px: new OneEuro(), py: new OneEuro(), tx: new OneEuro(), ty: new OneEuro() };
-    /** Screen-space (0..1, y down, mirrored) palm center and index tip. */
+    this.f = {
+      px: new OneEuro(), py: new OneEuro(), tx: new OneEuro(), ty: new OneEuro(),
+      gx: new OneEuro(), gy: new OneEuro(),
+    };
+    /** Screen-space (0..1, y down, mirrored) palm center, index tip and pinch point. */
     this.palm = { x: 0.5, y: 0.5 };
     this.tip = { x: 0.5, y: 0.5 };
+    this.pinch = { x: 0.5, y: 0.5 };
     this.landmarks = null;
   }
 
@@ -58,6 +63,9 @@ class HandSlot {
     this.palm.y = this.f.py.filter(remap(y), tSec);
     this.tip.x = this.f.tx.filter(remap(1 - lm[8].x), tSec);
     this.tip.y = this.f.ty.filter(remap(lm[8].y), tSec);
+    const g = pinchPoint(lm);
+    this.pinch.x = this.f.gx.filter(remap(1 - g.x), tSec);
+    this.pinch.y = this.f.gy.filter(remap(g.y), tSec);
   }
 
   expire(nowMs) {
@@ -80,6 +88,13 @@ export class Vision {
     this.running = false;
     this.preview = null;
     this.delegate = 'GPU';
+    /** Raw face mesh (478 points) from the latest frame, or null. */
+    this.faceLandmarks = null;
+    /** Increments on every processed camera frame. */
+    this.frame = 0;
+    /** Run the face model every Nth frame (1 in mirror mode). */
+    this.faceEvery = 2;
+    this.aspect = 4 / 3;
     this._handLm = null;
     this._faceLm = null;
     this._video = null;
@@ -99,20 +114,8 @@ export class Vision {
   async load(onProgress, { face = true } = {}) {
     this.face.enabled = face;
     onProgress?.('Loading vision runtime…', 15);
-    const fileset = { wasmLoaderPath, wasmBinaryPath };
-
-    const make = async (Cls, opts) => {
-      try {
-        return await Cls.createFromOptions(fileset, { ...opts, baseOptions: { ...opts.baseOptions, delegate: 'GPU' } });
-      } catch (err) {
-        console.warn(`[vision] GPU delegate failed for ${Cls.name}, falling back to CPU`, err);
-        this.delegate = 'CPU';
-        return Cls.createFromOptions(fileset, { ...opts, baseOptions: { ...opts.baseOptions, delegate: 'CPU' } });
-      }
-    };
-
     onProgress?.('Loading hand model…', 35);
-    this._handLm = await make(HandLandmarker, {
+    this._handLm = await this._make(HandLandmarker, {
       baseOptions: { modelAssetPath: MODELS.hand },
       runningMode: 'VIDEO',
       numHands: 2,
@@ -123,14 +126,52 @@ export class Vision {
 
     if (face) {
       onProgress?.('Loading face model…', 70);
-      this._faceLm = await make(FaceLandmarker, {
+      await this.enableFace();
+    }
+    onProgress?.('Vision ready', 95);
+  }
+
+  async _make(Cls, opts) {
+    const fileset = { wasmLoaderPath, wasmBinaryPath };
+    try {
+      return await Cls.createFromOptions(fileset, { ...opts, baseOptions: { ...opts.baseOptions, delegate: 'GPU' } });
+    } catch (err) {
+      console.warn(`[vision] GPU delegate failed for ${Cls.name}, falling back to CPU`, err);
+      this.delegate = 'CPU';
+      return Cls.createFromOptions(fileset, { ...opts, baseOptions: { ...opts.baseOptions, delegate: 'CPU' } });
+    }
+  }
+
+  /** Load the face model on demand (mirror mode needs it). */
+  async enableFace() {
+    if (!this._faceLm) {
+      this._faceLoading ??= this._make(FaceLandmarker, {
         baseOptions: { modelAssetPath: MODELS.face },
         runningMode: 'VIDEO',
         numFaces: 1,
         outputFaceBlendshapes: true,
       });
+      this._faceLm = await this._faceLoading;
     }
-    onProgress?.('Vision ready', 95);
+    this.face.enabled = true;
+  }
+
+  /** Mesh topology for mirror mode (face triangles, feature contours, hand bones). */
+  static topology() {
+    const pairs = (conns, boost = 1) => conns.map(({ start, end }) => [start, end, boost]);
+    const F = FaceLandmarker;
+    return {
+      faceTris: faceTrianglesFromEdges(F.FACE_LANDMARKS_TESSELATION),
+      // Iris center + two perpendicular rim points (refined landmarks 468–477).
+      irises: [[468, 469, 470], [473, 474, 475]],
+      contours: [
+        ...pairs(F.FACE_LANDMARKS_LEFT_EYE, 1.6), ...pairs(F.FACE_LANDMARKS_RIGHT_EYE, 1.6),
+        ...pairs(F.FACE_LANDMARKS_LIPS, 1.3),
+        ...pairs(F.FACE_LANDMARKS_LEFT_EYEBROW), ...pairs(F.FACE_LANDMARKS_RIGHT_EYEBROW),
+        ...pairs(F.FACE_LANDMARKS_FACE_OVAL, 0.8),
+      ],
+      handBones: HandLandmarker.HAND_CONNECTIONS.map(({ start, end }) => [start, end]),
+    };
   }
 
   /** @param {MediaStream} stream */
@@ -155,6 +196,8 @@ export class Vision {
     this._video = null;
     for (const h of this.hands) { h.present = false; h.landmarks = null; h.stable.reset(); h.gesture = 'NONE'; }
     this.face.present = false;
+    this.faceLandmarks = null;
+    this.frame++;
   }
 
   get active() { return this.running; }
@@ -182,6 +225,7 @@ export class Vision {
   _infer(now) {
     const video = this._video;
     const aspect = video.videoWidth / (video.videoHeight || 1);
+    this.aspect = aspect;
     const t = now / 1000;
     const t0 = performance.now();
 
@@ -199,11 +243,13 @@ export class Vision {
     });
     for (const h of this.hands) h.expire(now);
 
-    // Face runs at half rate: head pose and expressions change slowly.
-    if (this._faceLm && this.face.enabled && (this._frame++ & 1) === 0) {
+    // Face usually runs at half rate (head pose and expressions change
+    // slowly); mirror mode needs every frame.
+    if (this._faceLm && this.face.enabled && (this._frame++ % this.faceEvery) === 0) {
       const fr = this._faceLm.detectForVideo(video, now);
       this._readFace(fr, t);
     }
+    this.frame++;
 
     this.inferenceMs = this.inferenceMs * 0.9 + (performance.now() - t0) * 0.1;
     if (this.preview && this.preview.offsetParent !== null) this._drawPreview();
@@ -212,6 +258,7 @@ export class Vision {
   _readFace(fr, t) {
     const lm = fr.faceLandmarks?.[0];
     const f = this.face;
+    this.faceLandmarks = lm ?? null;
     if (!lm) { f.present = false; return; }
     f.present = true;
     const nose = lm[1];
@@ -237,6 +284,13 @@ export class Vision {
     ctx.globalAlpha = 0.85;
     ctx.drawImage(this._video, 0, 0, w, h);
     ctx.globalAlpha = 1;
+    if (this.faceLandmarks) {
+      ctx.fillStyle = 'rgba(100,255,218,0.75)';
+      for (let i = 0; i < this.faceLandmarks.length; i += 3) {
+        const p = this.faceLandmarks[i];
+        ctx.fillRect(p.x * w - 0.75, p.y * h - 0.75, 1.5, 1.5);
+      }
+    }
     ctx.lineWidth = 2;
     const conns = HandLandmarker.HAND_CONNECTIONS;
     this.hands.forEach((hand, i) => {

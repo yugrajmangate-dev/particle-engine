@@ -12,34 +12,48 @@ const vertexShader = /* glsl */ `
   uniform float uSize;
   uniform float uViewportH;
   uniform float uTime;
+  uniform float uFocus;       // distance in focus (world units)
+  uniform float uAperture;    // blur pixels per unit of defocus
+  uniform float uSparkle;     // audio highs: extra twinkle
   uniform vec3  uColorA;
   uniform vec3  uColorB;
   uniform vec3  uColorHot;
   attribute vec2 ref;
   varying vec3  vColor;
   varying float vAlpha;
+  varying float vBlur;
 
   void main() {
     vec4 P = texture2D(uPos, ref);
-    vec3 v = texture2D(uVel, ref).xyz;
+    vec4 V = texture2D(uVel, ref);
     float seed = P.w;
+    // Emphasis: >0 brightens (outlines, fingertips, beats), <0 dims (waiting halo).
+    float emph = clamp(V.w, -0.6, 1.5);
+    float glow = max(emph, 0.0);
 
     vec4 mv = modelViewMatrix * vec4(P.xyz, 1.0);
     gl_Position = projectionMatrix * mv;
 
-    float speed = length(v);
+    float speed = length(V.xyz);
     float heat  = smoothstep(4.0, 38.0, speed);
     vec3 base   = mix(uColorA, uColorB, smoothstep(0.15, 0.85, seed));
-    vColor = mix(base, uColorHot, heat * 0.85);
+    vColor = mix(base, uColorHot, max(heat * 0.85, glow * 0.55));
 
-    float twinkle = 0.82 + 0.18 * sin(uTime * (1.5 + seed * 3.0) + seed * 40.0);
-    vAlpha = twinkle * (0.55 + 0.45 * seed) * (1.0 + heat * 0.6);
+    float tw = sin(uTime * (1.5 + seed * 3.0) + seed * 40.0);
+    float twinkle = 0.82 + 0.18 * tw + uSparkle * max(tw, 0.0) * 1.6;
+    vAlpha = twinkle * (0.55 + 0.45 * seed) * (1.0 + heat * 0.6) * (1.0 + emph * 1.4);
+    vAlpha = max(vAlpha, 0.0);
 
     // True perspective size in pixels: world size * focal length / depth.
-    float px = uSize * (0.6 + 0.8 * seed) * projectionMatrix[1][1] * uViewportH * 0.5 / -mv.z;
-    gl_PointSize = clamp(px, 1.0, 48.0);
-    // Sub-pixel points fade rather than flicker.
-    vAlpha *= clamp(px, 0.25, 1.0);
+    float depth = -mv.z;
+    float px = uSize * (0.6 + 0.8 * seed) * (1.0 + glow * 0.35)
+             * projectionMatrix[1][1] * uViewportH * 0.5 / depth;
+
+    // Depth of field: out-of-focus points grow into soft discs and dim.
+    float coc = min(abs(depth - uFocus) * uAperture, 14.0);
+    gl_PointSize = clamp(px + coc, 1.0, 64.0);
+    vBlur = coc / (px + coc + 1e-3);
+    vAlpha *= clamp(px, 0.25, 1.0) / (1.0 + coc * 0.3);
   }
 `;
 
@@ -47,13 +61,16 @@ const fragmentShader = /* glsl */ `
   uniform float uAlpha;
   varying vec3  vColor;
   varying float vAlpha;
+  varying float vBlur;
 
   void main() {
     vec2 c = gl_PointCoord - 0.5;
     float d2 = dot(c, c) * 4.0;
     if (d2 > 1.0) discard;
-    // Bright core with a soft gaussian falloff.
-    float a = exp(-d2 * 3.5) + 0.35 * exp(-d2 * 12.0);
+    // In focus: bright core with gaussian falloff. Out of focus: soft bokeh disc.
+    float sharp = exp(-d2 * 3.5) + 0.35 * exp(-d2 * 12.0);
+    float disc  = smoothstep(1.0, 0.55, d2) * 0.55;
+    float a = mix(sharp, disc, vBlur);
     gl_FragColor = vec4(vColor, a * vAlpha * uAlpha);
   }
 `;
@@ -76,6 +93,7 @@ export class ParticlePoints {
 
     // Keep total brightness similar across quality tiers.
     const alpha = THREE.MathUtils.clamp(0.42 * Math.sqrt(100000 / count), 0.22, 0.7);
+    this.baseAlpha = alpha;
 
     this.material = new THREE.ShaderMaterial({
       vertexShader,
@@ -86,6 +104,9 @@ export class ParticlePoints {
         uSize:      { value: RENDER.pointSize },
         uViewportH: { value: 800 },
         uTime:      { value: 0 },
+        uFocus:     { value: RENDER.cameraZ },
+        uAperture:  { value: RENDER.aperture },
+        uSparkle:   { value: 0 },
         uAlpha:     { value: alpha },
         uColorA:    { value: new THREE.Color() },
         uColorB:    { value: new THREE.Color() },
@@ -116,12 +137,20 @@ export class ParticlePoints {
     }
   }
 
-  update(sim, time, dt, viewportH) {
+  /**
+   * @param {{ focus: number, pixelRatio: number, sparkle?: number, dim?: number }} view
+   *   dim scales overall opacity (mirror mode uses it against overcrowding)
+   */
+  update(sim, time, dt, viewportH, view) {
     const u = this.material.uniforms;
     u.uPos.value = sim.positionTexture;
     u.uVel.value = sim.velocityTexture;
     u.uTime.value = time;
     u.uViewportH.value = viewportH;
+    u.uFocus.value = view.focus;
+    u.uAperture.value = RENDER.aperture * view.pixelRatio;
+    u.uSparkle.value = view.sparkle ?? 0;
+    u.uAlpha.value = this.baseAlpha * (view.dim ?? 1);
     const k = 1 - Math.exp(-dt * 3);
     u.uColorA.value.lerp(this._target.a, k);
     u.uColorB.value.lerp(this._target.b, k);

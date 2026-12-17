@@ -242,9 +242,82 @@ kbd, code {
   color: var(--c-dim); font-size: .95rem; cursor: pointer;
   transition: color .2s, border-color .2s, transform .15s;
 }
+.icon-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+.icon-btn svg .fill { fill: currentColor; stroke: none; }
 .icon-btn:hover { color: var(--c-primary); border-color: var(--c-primary); }
+.icon-btn[aria-expanded="true"] { color: var(--c-primary); border-color: var(--c-primary); }
+.icon-btn.music-on { color: #ff80ab; border-color: rgba(255,128,171,.55); }
+.icon-btn.rec-on { color: #ff1744; border-color: rgba(255,23,68,.7); animation: rec 1.2s ease-in-out infinite; }
+@keyframes rec { 50% { box-shadow: 0 0 0 6px rgba(255,23,68,.15); } }
 .icon-btn:active { transform: scale(.94); }
 .icon-btn.on { color: #69f0ae; border-color: rgba(105,240,174,.5); }
+
+/* Dock specials */
+.dock .dock-sep { flex: 0 0 1px; align-self: stretch; margin: 6px 4px; background: var(--c-border); }
+.dock button.special { color: var(--c-text); }
+.dock button.special small { color: var(--c-primary); }
+
+/* Music in stats */
+.music-stat { min-width: 128px !important; }
+.music-stat .k { max-width: 128px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ff80ab; }
+.music-stat canvas { display: block; width: 128px; height: 22px; }
+
+/* Recording badge */
+.rec-badge {
+  position: absolute; left: 50%; top: calc(14px + var(--safe-t)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border-radius: 999px;
+  background: rgba(40, 4, 10, .7); border: 1px solid rgba(255,23,68,.5);
+  font-family: var(--font-mono); font-size: .68rem; letter-spacing: .14em; color: #ff8a80;
+}
+.rec-badge i { width: 8px; height: 8px; border-radius: 50%; background: #ff1744; animation: pulse 1s ease-in-out infinite; }
+
+/* Popovers */
+.pop {
+  position: absolute; bottom: calc(100% + 10px); pointer-events: auto;
+  padding: 14px; border-radius: 14px;
+  background: var(--c-surface-strong); border: 1px solid var(--c-border);
+  backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
+  animation: pop-in .2s var(--ease) both;
+  z-index: 5;
+}
+@keyframes pop-in { from { opacity: 0; transform: translateY(6px); } }
+.pop-title {
+  display: block; margin-bottom: 10px;
+  font-family: var(--font-mono); font-size: .62rem; letter-spacing: .22em; text-transform: uppercase; color: var(--c-primary);
+}
+.pop-item {
+  display: block; width: 100%; text-align: left;
+  padding: 10px 12px; margin-bottom: 4px; border-radius: 9px;
+  border: 1px solid transparent; background: rgba(255,255,255,.04);
+  font-size: .82rem; color: var(--c-text); cursor: pointer;
+}
+.pop-item:hover { border-color: var(--c-primary); color: #fff; }
+.pop-dim { color: var(--c-dim); background: transparent; }
+.pop-note { margin-top: 8px; font-size: .7rem; color: var(--c-faint); line-height: 1.5; }
+
+.music-pop { right: 0; width: 260px; }
+.text-pop { left: 50%; transform: translateX(-50%); width: min(460px, calc(100vw - 24px)); }
+@keyframes pop-in-center { from { opacity: 0; transform: translate(-50%, 6px); } }
+.text-pop { animation-name: pop-in-center; }
+.text-row { display: flex; gap: 8px; }
+.text-row input {
+  flex: 1; min-width: 0; padding: 11px 14px; border-radius: 10px;
+  border: 1px solid var(--c-border); background: rgba(0,0,0,.35);
+  color: #fff; font: 500 1rem var(--font-ui);
+}
+.text-row input:focus { outline: none; border-color: var(--c-primary); box-shadow: 0 0 0 3px rgba(0,229,255,.15); }
+.btn-sm { width: auto; padding: 0 16px; font-size: .72rem; }
+#text-copy { margin: 8px 0 0; }
+
+/* Drag & drop */
+body.dropping::after {
+  content: 'Drop a song to make it dance'; position: fixed; inset: 16px; z-index: 70;
+  display: grid; place-items: center; border-radius: 20px;
+  border: 2px dashed rgba(255,128,171,.7); background: rgba(2,3,10,.55);
+  font-family: var(--font-mono); letter-spacing: .2em; text-transform: uppercase; color: #ff80ab;
+  pointer-events: none;
+}
 
 /* Toast */
 .toast {
@@ -300,9 +373,13 @@ kbd, code {
   .stats { gap: 12px; padding: 8px 12px; }
   .stats > div:nth-child(3) { display: none; }
   .hud-bottom { flex-direction: column; align-items: stretch; }
-  .hud-actions { position: static; justify-content: flex-end; order: -1; }
+  .hud-actions { position: static; justify-content: flex-end; order: -1; flex-wrap: wrap; }
+  .icon-btn { width: 38px; height: 38px; }
+  .music-pop { right: 0; bottom: calc(100% + 6px); }
+  .stats > div:nth-child(2) { display: none; }
   .dock button { min-width: 56px; padding: 7px 8px; }
   .help-card { grid-template-columns: 1fr; }
+  .rec-badge { top: auto; bottom: calc(150px + var(--safe-b)); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }

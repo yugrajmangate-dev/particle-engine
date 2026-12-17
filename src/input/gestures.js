@@ -6,7 +6,7 @@
  * sideways hand. Pure functions, no DOM: unit-tested under node.
  */
 
-export const GESTURES = ['NONE', 'OPEN', 'FIST', 'POINT', 'PEACE', 'THUMB_UP'];
+export const GESTURES = ['NONE', 'OPEN', 'FIST', 'POINT', 'PEACE', 'THUMB_UP', 'PINCH'];
 
 const WRIST = 0;
 const THUMB = { cmc: 1, mcp: 2, ip: 3, tip: 4 };
@@ -34,29 +34,37 @@ export function fingerStates(lm, aspect = 1) {
   const wrist = lm[WRIST];
   const palm = dist(wrist, lm[9], aspect) || 1e-6;
 
-  const fingers = FINGERS.map(({ mcp, pip, tip }) => {
-    // A straight finger puts its tip far beyond its knuckle, measured from the wrist.
-    const ratio = dist(wrist, lm[tip], aspect) / (dist(wrist, lm[mcp], aspect) || 1e-6);
-    const beyondPip = dist(wrist, lm[tip], aspect) > dist(wrist, lm[pip], aspect);
-    return ratio > 1.45 && beyondPip;
-  });
+  // Tip-to-wrist over knuckle-to-wrist. Measured on real photos: curled
+  // fingers sit at 0.7–0.9, straight ones at 1.8–2.3.
+  const ratios = FINGERS.map(({ mcp, tip }) =>
+    dist(wrist, lm[tip], aspect) / (dist(wrist, lm[mcp], aspect) || 1e-6));
+  const fingers = FINGERS.map(({ pip, tip }, i) =>
+    ratios[i] > 1.45 && dist(wrist, lm[tip], aspect) > dist(wrist, lm[pip], aspect));
 
   // Thumb: extended when its tip is well away from the index knuckle.
   const thumb = dist(lm[THUMB.tip], lm[5], aspect) / palm > 0.62
     && dist(lm[THUMB.tip], wrist, aspect) > dist(lm[THUMB.ip], wrist, aspect);
 
-  return { thumb, fingers, palm };
+  // Thumb tip to index tip, in palm lengths. Real fists measure ~0.19 here
+  // too, so a pinch also needs the index finger at least partly open.
+  const pinchGap = dist(lm[THUMB.tip], lm[8], aspect) / palm;
+
+  return { thumb, fingers, ratios, palm, pinchGap };
 }
 
 /**
  * Classify one hand.
- * @returns {'NONE'|'OPEN'|'FIST'|'POINT'|'PEACE'|'THUMB_UP'}
+ * @returns {'NONE'|'OPEN'|'FIST'|'POINT'|'PEACE'|'THUMB_UP'|'PINCH'}
  */
 export function classifyGesture(lm, aspect = 1) {
   if (!lm || lm.length < 21) return 'NONE';
-  const { fingers, palm } = fingerStates(lm, aspect);
+  const { fingers, ratios, palm, pinchGap } = fingerStates(lm, aspect);
   const [index, middle, ring, pinky] = fingers;
   const n = fingers.filter(Boolean).length;
+
+  // Pinch: thumb and index tips touching while the index is not curled into
+  // the palm (which is what separates it from a fist).
+  if (pinchGap < 0.3 && ratios[0] > 1.1) return 'PINCH';
 
   if (n === 0) {
     // Thumbs-up: thumb chain points up in the image (y grows downward) and its
@@ -74,6 +82,11 @@ export function classifyGesture(lm, aspect = 1) {
   if (index && !middle && !ring && !pinky) return 'POINT';
   if (index && middle && !ring && !pinky) return 'PEACE';
   return 'NONE';
+}
+
+/** Midpoint between thumb tip and index tip: where a pinch "holds". */
+export function pinchPoint(lm) {
+  return { x: (lm[THUMB.tip].x + lm[8].x) / 2, y: (lm[THUMB.tip].y + lm[8].y) / 2 };
 }
 
 /**

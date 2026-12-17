@@ -7,6 +7,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { AfterimagePass } from 'three/examples/jsm/postprocessing/AfterimagePass.js';
 import { RENDER } from '../config.js';
 
 const starVS = /* glsl */ `
@@ -31,8 +32,11 @@ const starFS = /* glsl */ `
 `;
 
 export class Stage {
-  /** @param {HTMLElement} container */
-  constructor(container) {
+  /**
+   * @param {HTMLElement} container
+   * @param {{ trails?: boolean }} [opts] trails cost two full-screen passes; off on weak devices
+   */
+  constructor(container, { trails = true } = {}) {
     const renderer = new THREE.WebGLRenderer({
       antialias: false,           // points + bloom: MSAA buys nothing here
       powerPreference: 'high-performance',
@@ -57,6 +61,15 @@ export class Stage {
 
     this.composer = new EffectComposer(renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    // Motion trails: previous frames fade out behind fast-moving particles.
+    if (trails) {
+      this.afterimage = new AfterimagePass(0);
+      this.composer.addPass(this.afterimage);
+    }
+    this.trail = 0;
+    this.bloomBoost = 0;
+    /** Called right after each frame is drawn (recording, snapshots). */
+    this.onAfterRender = null;
     const b = RENDER.bloom;
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), b.strength, b.radius, b.threshold);
     this.composer.addPass(this.bloom);
@@ -153,7 +166,13 @@ export class Stage {
     this.starMaterial.uniforms.uTime.value = time;
   }
 
+  /** Distance from the camera to the scene's center: the plane kept in focus. */
+  get focusDistance() { return this.camera.position.length(); }
+
   render() {
+    if (this.afterimage) this.afterimage.damp = this.trail * RENDER.trails;
+    this.bloom.strength = RENDER.bloom.strength + this.bloomBoost;
     this.composer.render();
+    this.onAfterRender?.(this.renderer.domElement);
   }
 }

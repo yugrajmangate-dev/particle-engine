@@ -27,8 +27,23 @@ const velocityShader = /* glsl */ `
   uniform float uTurb;
   uniform float uWave;
   uniform float uBurst;
+  uniform vec3  uBurstCenter;
   uniform vec4  uEmit[${MAX_EMITTERS}];     // xyz position, w strength (0 = off)
   uniform vec4  uEmitCfg[${MAX_EMITTERS}];  // x type, y radius
+
+  // Music: a 64-band spectrum ripples across the shape, bass at the bottom.
+  uniform sampler2D uSpectrum;
+  uniform float uAudio;
+
+  // Mirror mode: particles bound to live face / hand landmarks.
+  uniform float uAvatar;          // 0..1 mode blend
+  uniform sampler2D uBindA;       // landmark a, b, c, pool
+  uniform sampler2D uBindB;       // u, v, jitter, emphasis
+  uniform sampler2D uLandmarks;   // world-space landmarks (texel per point)
+  uniform vec3  uPoolOn;          // presence: face, hand 0, hand 1
+  uniform vec3  uFaceCenter;
+  uniform float uFaceRadius;
+  uniform mat3  uAvatarMat;       // user rotation (grab), about the face center
 
   // Arnold–Beltrami–Childress flow: cheap and divergence-free, so particles
   // drift like smoke instead of bunching up.
@@ -41,6 +56,13 @@ const velocityShader = /* glsl */ `
     vec3 q = p * 0.16 + vec3(t * 0.13, t * 0.11, t * 0.07);
     return abc(q) + 0.5 * abc(q * 2.3 + 1.7);
   }
+  vec3 hash3(vec2 p) {
+    vec3 q = vec3(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)), dot(p, vec2(419.2, 371.9)));
+    return fract(sin(q) * 43758.5453);
+  }
+  vec3 landmark(float i) {
+    return texelFetch(uLandmarks, ivec2(int(i + 0.5), 0), 0).xyz;
+  }
 
   void main() {
     vec2 uv  = gl_FragCoord.xy / resolution.xy;
@@ -49,7 +71,17 @@ const velocityShader = /* glsl */ `
     vec3 vel = texture2D(textureVelocity, uv).xyz;
     float seed = P.w;
 
-    vec3 local = texture2D(uTarget, uv).xyz;
+    vec4 T = texture2D(uTarget, uv);
+    vec3 local = T.xyz;
+    float emph = T.w;
+
+    if (uAudio > 0.001) {
+      float h = clamp(0.5 + local.y / 30.0, 0.0, 1.0);
+      float s = texture2D(uSpectrum, vec2(0.02 + h * 0.96, 0.5)).r;
+      vec3 dir = dot(local, local) > 1e-4 ? normalize(local) : vec3(0.0, 1.0, 0.0);
+      local += dir * s * uAudio * 3.2;
+      emph = max(emph, s * uAudio * 0.6);
+    }
     if (uWave > 0.001) {
       local.y += uWave * (
         sin(local.x * 0.32 + uTime * 1.6) * 1.8 +
@@ -58,9 +90,45 @@ const velocityShader = /* glsl */ `
     }
     vec3 target = uTargetMat * (local * uTargetScale);
 
-    // Spring toward the shape; per-particle stiffness staggers the morph.
-    vec3 acc = (target - pos) * uSpring * uSpringMul * (0.45 + 1.1 * seed);
-    acc += flow(pos, uTime + seed * 4.0) * uTurb;
+    // Mirror mode
+    float hold = 0.0;   // how strongly this particle is held by a landmark
+    if (uAvatar > 0.001) {
+      vec4 A = texture2D(uBindA, uv);
+      vec4 B = texture2D(uBindB, uv);
+      vec3 pa = landmark(A.x);
+      vec3 av = pa + B.x * (landmark(A.y) - pa) + B.y * (landmark(A.z) - pa)
+              + (hash3(uv * 91.7) * 2.0 - 1.0) * B.z;
+      float pool = A.w;
+      float on = pool < 0.5 ? uPoolOn.x : (pool < 1.5 ? uPoolOn.y : uPoolOn.z);
+      // Hand particles with no hand in view wait above the head as a halo: a
+      // thin, head-wide ring. Angle, radius and speed come from independent
+      // hashes (deriving them all from one seed lines particles up into
+      // streaks). Perspective flattens a ring that sits above the eye line,
+      // so it needs ~38° of tilt (near side down) to read as an ellipse.
+      vec3 hh = hash3(uv * 37.3 + 11.1);
+      float ang = hh.x * 6.2831853 + uTime * (0.35 + 0.2 * hh.y);
+      float rr = uFaceRadius * 0.66 * (1.0 + 0.08 * (hh.z * 2.0 - 1.0));
+      vec3 ring = vec3(cos(ang) * rr, (hh.y - 0.5) * uFaceRadius * 0.05, sin(ang) * rr);
+      ring.yz = mat2(0.79, 0.62, -0.62, 0.79) * ring.yz;
+      float bob = sin(uTime * 1.1) * uFaceRadius * 0.025;
+      vec3 halo = uFaceCenter + vec3(0.0, uFaceRadius * 1.3 + bob, 0.0) + ring;
+      vec3 avT = pool < 0.5 ? av : mix(halo, av, on);
+      float w = uAvatar * (pool < 0.5 ? on : max(on, uPoolOn.x));
+      avT = uAvatarMat * (avT - uFaceCenter) + uFaceCenter;
+      target = mix(target, avT, w);
+      // Halo particles (hands out of view) are dimmed so the face stays the subject.
+      float waiting = pool < 0.5 ? 0.0 : 1.0 - on;
+      emph = mix(emph, B.w * on - 0.6 * waiting, w);
+      // A shatter (or a black hole) drops uSpringMul: let go of the face so
+      // the burst can actually fling particles, then re-grip as it recovers.
+      hold = w * smoothstep(0.15, 0.7, uSpringMul);
+    }
+
+    // Spring toward the target; per-particle stiffness staggers the morph.
+    // Mirror mode tracks a moving face, so it holds tighter and damps harder.
+    float k = uSpring * uSpringMul * (0.45 + 1.1 * seed) * (1.0 + 3.0 * hold);
+    vec3 acc = (target - pos) * k;
+    acc += flow(pos, uTime + seed * 4.0) * uTurb * (1.0 - 0.8 * hold);
 
     for (int i = 0; i < ${MAX_EMITTERS}; i++) {
       float s = uEmit[i].w;
@@ -87,14 +155,20 @@ const velocityShader = /* glsl */ `
       }
     }
 
-    acc += normalize(pos + vec3(1e-4)) * uBurst * (0.35 + seed);
+    vec3 fromCenter = pos - uBurstCenter;
+    vec3 bdir = dot(fromCenter, fromCenter) > 1e-6 ? normalize(fromCenter) : vec3(0.0, 1.0, 0.0);
+    // Per-particle scatter, so a burst shatters instead of just inflating.
+    bdir += (hash3(uv * 13.7) * 2.0 - 1.0) * 0.7;
+    bdir *= inversesqrt(max(dot(bdir, bdir), 1e-4));
+    acc += bdir * uBurst * (0.35 + seed);
 
     vel += acc * uDt;
-    vel *= pow(uDamping, uDt * 60.0);
+    vel *= pow(mix(uDamping, 0.86, hold), uDt * 60.0);
     float sp = length(vel);
     if (sp > 90.0) vel *= 90.0 / sp;
 
-    gl_FragColor = vec4(vel, 1.0);
+    // w carries emphasis to the renderer (bright outlines, fingertips, beats).
+    gl_FragColor = vec4(vel, emph);
   }
 `;
 
@@ -149,8 +223,19 @@ export class ParticleSim {
       uTurb:        { value: PHYSICS.turbulence },
       uWave:        { value: 0 },
       uBurst:       { value: 0 },
+      uBurstCenter: { value: new THREE.Vector3() },
       uEmit:        { value: emit },
       uEmitCfg:     { value: emitCfg },
+      uSpectrum:    { value: null },
+      uAudio:       { value: 0 },
+      uAvatar:      { value: 0 },
+      uBindA:       { value: null },
+      uBindB:       { value: null },
+      uLandmarks:   { value: null },
+      uPoolOn:      { value: new THREE.Vector3() },
+      uFaceCenter:  { value: new THREE.Vector3() },
+      uFaceRadius:  { value: 8 },
+      uAvatarMat:   { value: new THREE.Matrix3() },
     });
 
     const err = gpu.init();
@@ -187,6 +272,31 @@ export class ParticleSim {
   setShape(id) {
     this.uniforms.uTarget.value = this._targetTexture(id);
   }
+
+  /**
+   * Use caller-supplied targets (e.g. text). Keeps the last few cached.
+   * @param {string} key cache key
+   * @param {Float32Array} data count * 4
+   */
+  setCustomShape(key, data) {
+    let tex = this._targets.get(key);
+    if (!tex) {
+      tex = new THREE.DataTexture(data, this.size, this.size, THREE.RGBAFormat, THREE.FloatType);
+      tex.needsUpdate = true;
+      this._targets.set(key, tex);
+      this._custom = (this._custom || []).filter((k) => k !== key).concat(key);
+      while (this._custom.length > 4) {
+        const old = this._custom.shift();
+        if (this._targets.get(old) !== this.uniforms.uTarget.value) {
+          this._targets.get(old)?.dispose();
+          this._targets.delete(old);
+        }
+      }
+    }
+    this.uniforms.uTarget.value = tex;
+  }
+
+  hasShape(key) { return this._targets.has(key); }
 
   /** Pre-build target textures for every shape in idle frames. */
   warm(ids) {
