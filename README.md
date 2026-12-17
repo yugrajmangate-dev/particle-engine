@@ -1,126 +1,110 @@
 # Particle Engine
 
-An interactive 3D particle system powered by AI hand & face tracking. Built with **Three.js**, **MediaPipe**, and custom **GLSL shaders**.
+Up to **400,000 particles simulated entirely on the GPU** that you shape with your hands, face, mouse or finger. Built with **Three.js** (GPGPU + custom GLSL), **MediaPipe Tasks Vision** and **Vite**.
 
-**[Live Demo](https://yugrajmangate-dev.github.io/particle-engine/)**
+**[Live demo](https://yugrajmangate-dev.github.io/particle-engine/)**
 
 ---
 
 ## Features
 
-- **12,000+ GPU-accelerated particles** with custom vertex & fragment shaders
-- **Real-time hand gesture recognition** — 6 distinct gestures via MediaPipe Hands
-- **Face tracking with iris gaze control** — look, blink, and speak to interact
-- **7 morphable shapes** — Sphere, Cube, Torus, DNA Helix, Planet, Galaxy Spiral, Wave Grid
-- **Post-processing bloom** — UnrealBloomPass for cinematic glow
-- **Mouse / touch fallback** — works without a camera on any device
-- **Glassmorphism HUD** — responsive, accessible telemetry panels
-- **60 FPS** performance-optimised render loop
+- **GPGPU physics.** Position and velocity live in float textures. Spring-to-shape forces, a divergence-free flow field and interactive force fields are all computed in fragment shaders. The CPU only uploads a few uniforms per frame.
+- **8 shapes, with morphs that swirl into place.** Sphere, Cube, Torus, Double Helix, Planet, Galaxy, Wave and Torus Knot. Each particle has its own stiffness, so morphs ripple instead of sliding.
+- **Hand tracking.** Up to two hands, with gestures that work even when your hand is tilted, debounced so they don't flicker and smoothed with a One Euro filter.
+- **Face tracking.** Uses MediaPipe blendshapes: head position drives the camera parallax, opening your mouth inflates the shape, smiling adds turbulence, and closing your eyes on purpose triggers a burst. Ordinary blinks are ignored.
+- **Mouse and touch.** Stir, black hole, repel, plus wheel or pinch to zoom. You can also tap a shape in the dock.
+- **Adaptive quality.** The quality tier is picked from the device, and the pixel ratio adjusts automatically to hold the frame rate.
+- **Bloom and ACES tone mapping**, plus a twinkling star field.
+- **Private.** Video is processed on your device. The MediaPipe runtime is bundled with the site, and only the model weights are downloaded.
 
 ---
 
 ## Controls
 
-### Camera Mode (AI)
+### Hands
 
 | Gesture | Effect |
-|---------|--------|
-| Open Hand | Cube / Planet |
-| Fist | Black Hole vortex |
-| Point | Attract particles |
-| Peace Sign | Torus |
-| Thumbs Up | Galaxy spiral |
-| Both Hands Close | DNA Helix |
-| Blink Eyes | Particle explosion |
-| Open Mouth | Amplify size |
+|---|---|
+| Open palm | Push particles away |
+| Fist | Black hole: pulls in everything nearby |
+| Point | Gather particles at your fingertip |
+| Peace sign | Next shape |
+| Thumbs up | Supernova burst |
+| Two open palms | Move them apart or together to stretch the shape |
 
-### Mouse / Touch / Keyboard
+### Face (optional)
+
+| Action | Effect |
+|---|---|
+| Move your head | Look around the shape |
+| Open mouth | Inflate |
+| Smile | Turbulence |
+| Close eyes ~½ s | Burst |
+
+### Mouse / touch / keyboard
 
 | Input | Effect |
-|-------|--------|
-| Move mouse | Direct particles |
-| Left click / touch | Black Hole |
-| Right click | Torus |
-| `1` – `7` | Switch shapes |
-| `H` | Toggle HUD |
+|---|---|
+| Move | Stir |
+| Hold left / hold finger | Black hole |
+| Hold right / Shift + hold | Repel blast |
+| Wheel / pinch | Zoom |
+| `1`–`8`, `←` `→` | Shapes |
+| `Space` | Burst |
+| `C` | Camera on / off |
+| `P` | Camera preview |
+| `H` | Hide interface |
 | `F` | Fullscreen |
-| `?` | Controls overlay |
+| `?` | Controls |
+
+**Quality:** append `?q=low`, `med`, `high` or `ultra` to the URL (37k / 102k / 201k / 410k particles).
 
 ---
 
-## Tech Stack
+## Getting started
 
-| Layer | Technology |
-|-------|-----------|
-| 3D Rendering | Three.js (WebGL) |
-| AI Vision | MediaPipe Hands + FaceMesh |
-| Shaders | Custom GLSL (vertex + fragment) |
-| Post-Processing | UnrealBloomPass |
-| Build Tool | Vite 5 |
-| Deployment | GitHub Pages (Actions CI/CD) |
-
----
-
-## Getting Started
+Requires Node 20.19+.
 
 ```bash
-# Clone
-git clone https://github.com/yugrajmangate-dev/particle-engine.git
-cd particle-engine
-
-# Install
 npm install
-
-# Dev server
-npm run dev
-
-# Production build
-npm run build
+npm run dev       # dev server
+npm test          # unit tests (gesture classifier, shape generators)
+npm run build     # production build → dist/
 ```
+
+The camera needs a secure context: `localhost` or HTTPS.
 
 ---
 
-## Project Structure
+## Project structure
 
 ```
-├── index.html                  # Entry HTML with loading screen & HUD
-├── vite.config.js              # Vite build config (GitHub Pages base)
-├── package.json
-├── src/
-│   ├── main.js                 # Bootstrap, keyboard controls, FPS counter
-│   ├── core/
-│   │   ├── Config.js           # Centralised constants
-│   │   └── MouseTracker.js     # Mouse/touch fallback controller
-│   ├── systems/
-│   │   ├── FaceTracker.js      # MediaPipe FaceMesh wrapper
-│   │   └── HandTracker.js      # MediaPipe Hands wrapper
-│   ├── world/
-│   │   ├── World.js            # Scene, renderer, bloom, orchestration
-│   │   └── components/
-│   │       └── Particles.js    # GPU particle system + GLSL shaders
-│   └── styles/
-│       └── main.css            # Glassmorphism UI, responsive, animations
-└── .github/
-    └── workflows/
-        └── deploy.yml          # Automatic GitHub Pages deployment
+src/
+├── main.js                  # Boot, intro / camera flow, HUD, keyboard
+├── Engine.js                # Maps input to simulation parameters; frame loop; adaptive DPR
+├── config.js                # Quality tiers, shapes & palettes, physics, render tuning
+├── sim/
+│   ├── ParticleSim.js       # GPUComputationRenderer: velocity + position shaders
+│   └── shapes.js            # Seeded shape target generators (pure, tested)
+├── render/
+│   ├── Stage.js             # Renderer, camera, stars, bloom, screen→world mapping
+│   └── ParticlePoints.js    # Point sprites that read the simulation textures
+├── input/
+│   ├── Vision.js            # Camera + MediaPipe hand/face landmarkers (lazy-loaded)
+│   ├── gestures.js          # Gesture classifier, debounce, One Euro filter (pure, tested)
+│   └── PointerInput.js      # Mouse / touch / pen
+└── styles/main.css
+test/                        # node:test unit tests
 ```
 
 ---
 
 ## Deployment
 
-This project uses **GitHub Actions** for automatic deployment to GitHub Pages.
-
-1. Push to `main` branch
-2. GitHub Actions builds the project with Vite
-3. The `dist/` output is deployed to GitHub Pages
-
-To enable: Go to **Settings → Pages → Source → GitHub Actions** in your repository.
+GitHub Actions runs the tests, builds, and deploys `dist/` to GitHub Pages on every push to `main`. To enable it, open **Settings → Pages → Source** and choose **GitHub Actions**.
 
 ---
 
 ## License
 
-MIT — see [LICENSE](LICENSE) for details.
-
----
+MIT. See [LICENSE](LICENSE).

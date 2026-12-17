@@ -2,150 +2,164 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Particle Engine — An interactive 3D particle system powered by hand and face tracking AI. Built with Three.js and MediaPipe.">
-  <meta name="keywords" content="particle engine, three.js, mediapipe, hand tracking, face tracking, 3D, interactive, WebGL">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Particle Engine — up to 400,000 GPU-simulated particles you sculpt with your hands, face, mouse or touch. Built with Three.js and MediaPipe.">
+  <meta name="keywords" content="particle engine, three.js, mediapipe, hand tracking, face tracking, GPGPU, WebGL, interactive">
   <meta name="author" content="Yugraj Mangate">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#02030a">
 
-  <!-- Open Graph -->
   <meta property="og:title" content="Particle Engine">
-  <meta property="og:description" content="Interactive 3D particle system with AI-powered hand &amp; face tracking">
+  <meta property="og:description" content="Sculpt hundreds of thousands of GPU particles with your hands and face, right in the browser.">
   <meta property="og:type" content="website">
-
-  
+  <meta name="twitter:card" content="summary">
 
   <title>Particle Engine — Interactive 3D Particle System</title>
 
-  <!-- Inline SVG Favicon -->
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='45' fill='%23010108'/%3E%3Ccircle cx='50' cy='50' r='6' fill='%2300f0ff'/%3E%3Ccircle cx='50' cy='50' r='20' fill='none' stroke='%2300f0ff' stroke-width='1.5' opacity='.5'/%3E%3Ccircle cx='50' cy='50' r='35' fill='none' stroke='%237b2dff' stroke-width='1' opacity='.3'/%3E%3C/svg%3E">
 
-  <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-
-  <!-- MediaPipe — loaded as globals so Vite/Rollup does not bundle+minify them -->
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js" crossorigin="anonymous"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://storage.googleapis.com" crossorigin>
 </head>
 <body>
 
-  <!-- ═══════════ Camera Permission Screen ═══════════ -->
-  <div id="camera-permission" class="cam-permission-overlay" role="dialog" aria-label="Camera permission required">
-    <div class="cam-permission-box">
-      <div class="cam-icon">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M23 7l-7 5 7 5V7z"/>
-          <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
-        </svg>
+  <!-- 3D scene -->
+  <div id="scene" role="img" aria-label="Interactive 3D particle visualization"></div>
+
+  <!-- Intro / camera permission -->
+  <div id="intro" class="intro" role="dialog" aria-modal="true" aria-labelledby="intro-title">
+    <div class="intro-card">
+      <h1 id="intro-title" class="intro-title">PARTICLE<span>ENGINE</span></h1>
+      <p class="intro-lede">
+        <strong id="intro-count">200,000</strong> particles simulated on your GPU.
+        Shape them with your <strong>hands</strong> and <strong>face</strong>, or with your mouse or finger.
+      </p>
+
+      <div id="intro-actions" class="intro-actions">
+        <button id="btn-camera" class="btn btn-primary" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+          Use camera
+        </button>
+        <button id="btn-pointer" class="btn btn-ghost" type="button">Use mouse / touch</button>
+        <label class="check">
+          <input id="opt-face" type="checkbox" checked>
+          <span>Face tracking <em>(head parallax, mouth, blink)</em></span>
+        </label>
       </div>
-      <h2>Enable Camera for AI Tracking</h2>
-      <p>This experience uses your camera to track your <strong>hand gestures</strong> and <strong>facial expressions</strong> to control the particles in real time.</p>
-      <p class="cam-note">Your camera is processed locally &mdash; no data is sent anywhere.</p>
-      <button id="cam-allow-btn" class="cam-btn cam-btn-primary">Enable Camera</button>
-      <button id="cam-skip-btn" class="cam-btn cam-btn-secondary">Skip &mdash; Use Mouse Instead</button>
-      <p id="cam-error-msg" class="cam-error hidden"></p>
+
+      <div id="intro-progress" class="intro-progress" hidden>
+        <div class="bar"><div id="progress-fill" class="bar-fill"></div></div>
+        <p id="progress-text" class="progress-text">Starting…</p>
+      </div>
+
+      <p id="intro-error" class="intro-error" role="alert" hidden></p>
+      <p class="intro-note">Video is processed on this device. Nothing is uploaded.</p>
     </div>
   </div>
 
-  <!-- ═══════════ Loading Screen ═══════════ -->
-  <div id="loading-screen" role="status" aria-label="Loading application">
-    <div class="loader-content">
-      <div class="loader-orb">
-        <div class="orb-ring"></div>
-        <div class="orb-ring"></div>
-        <div class="orb-ring"></div>
-        <div class="orb-core"></div>
-      </div>
-      <h1 class="loader-title">PARTICLE ENGINE</h1>
-      <p class="loader-subtitle" id="loading-status">Initializing system&hellip;</p>
-      <div class="loader-bar"><div class="loader-bar-fill" id="loading-bar"></div></div>
-    </div>
-  </div>
-
-  <!-- ═══════════ 3D Scene ═══════════ -->
-  <div id="scene-container" role="img" aria-label="Interactive 3D particle visualization"></div>
-
-  <!-- ═══════════ HUD Overlay ═══════════ -->
-  <div id="ui-layer" aria-hidden="true">
-
-    <!-- Top Bar -->
+  <!-- HUD -->
+  <div id="hud" class="hud" hidden>
     <header class="hud-top">
-      <div class="panel panel-left" role="region" aria-label="Face telemetry">
-        <div class="panel-header"><span class="panel-dot"></span><h2>Face Telemetry</h2></div>
-        <div class="data-row"><span class="label">EYES</span><span class="value" id="eye-val">SCANNING</span></div>
-        <div class="data-row"><span class="label">MOUTH</span><span class="value" id="mouth-val">CLOSED</span></div>
-        <div class="data-row"><span class="label">GAZE</span><span class="value" id="gaze-val">CENTER</span></div>
+      <div class="brand">
+        <span class="brand-name">PARTICLE ENGINE</span>
+        <span id="input-badge" class="badge"><i class="dot"></i><span id="input-text">MOUSE</span></span>
       </div>
 
-      <div class="center-status">
-        <h1 class="title-glow">PARTICLE ENGINE</h1>
-        <div id="current-mode" class="mode-badge">INITIALIZING</div>
-        <div id="input-mode" class="input-badge">
-          <span class="input-dot"></span>
-          <span id="input-mode-text">DETECTING&hellip;</span>
-        </div>
-      </div>
-
-      <div class="panel panel-right" role="region" aria-label="Hand biometrics">
-        <div class="panel-header"><h2>Hand Biometrics</h2><span class="panel-dot"></span></div>
-        <div class="data-row"><span class="label">LEFT</span><span class="value" id="left-hand-val">OFFLINE</span></div>
-        <div class="data-row"><span class="label">RIGHT</span><span class="value" id="right-hand-val">OFFLINE</span></div>
-        <div class="data-row"><span class="label">GESTURE</span><span class="value" id="gesture-val">NONE</span></div>
+      <div class="stats" aria-live="off">
+        <div><span class="k">FPS</span><span id="stat-fps" class="v">--</span></div>
+        <div><span class="k">PARTICLES</span><span id="stat-count" class="v">--</span></div>
+        <div><span class="k">QUALITY</span><span id="stat-quality" class="v">--</span></div>
       </div>
     </header>
 
-    <!-- Bottom Bar -->
-    <footer class="hud-bottom">
-      <div class="controls-hint">
-        <span class="hint-key">?</span> Controls
-        <span class="hint-sep">|</span>
-        <span class="hint-key">H</span> Toggle HUD
-        <span class="hint-sep">|</span>
-        <span class="hint-key">1-7</span> Shapes
-        <span class="hint-sep">|</span>
-        <span class="hint-key" id="retry-cam-btn" style="cursor:pointer;pointer-events:all" title="Switch to Camera AI mode">C</span> Retry Camera
+    <aside id="telemetry" class="telemetry" hidden>
+      <div class="panel">
+        <h2>Hands</h2>
+        <div class="row"><span class="k">LEFT</span><span id="t-left" class="v">—</span></div>
+        <div class="row"><span class="k">RIGHT</span><span id="t-right" class="v">—</span></div>
       </div>
-      <div class="fps-counter" id="fps-display">0 FPS</div>
+      <div id="face-panel" class="panel">
+        <h2>Face</h2>
+        <div class="row"><span class="k">HEAD</span><span id="t-head" class="v">—</span></div>
+        <div class="row"><span class="k">MOUTH</span><span class="meter"><i id="t-jaw"></i></span></div>
+        <div class="row"><span class="k">SMILE</span><span class="meter"><i id="t-smile"></i></span></div>
+        <div class="row"><span class="k">EYES</span><span id="t-eyes" class="v">—</span></div>
+      </div>
+    </aside>
+
+    <figure id="preview-wrap" class="preview" hidden>
+      <canvas id="preview" width="224" height="168" aria-label="Camera preview with hand tracking"></canvas>
+      <figcaption><span id="preview-info">GPU</span> · <kbd>P</kbd> hide</figcaption>
+    </figure>
+
+    <footer class="hud-bottom">
+      <nav id="dock" class="dock" aria-label="Shapes"></nav>
+      <div class="hud-actions">
+        <button id="btn-burst" class="icon-btn" type="button" title="Burst (Space)" aria-label="Burst">✺</button>
+        <button id="btn-cam-toggle" class="icon-btn" type="button" title="Camera on/off (C)" aria-label="Toggle camera">◉</button>
+        <button id="btn-help" class="icon-btn" type="button" title="Controls (?)" aria-label="Show controls">?</button>
+      </div>
     </footer>
   </div>
 
-  <!-- ═══════════ Controls Overlay ═══════════ -->
-  <div id="controls-overlay" class="controls-overlay hidden" role="dialog" aria-label="Controls help">
-    <div class="controls-panel">
-      <h2>Controls</h2>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-      <div class="controls-section">
-        <h3>Camera Mode (AI)</h3>
-        <div class="control-row"><span class="key">Open Hand</span><span>Cube / Planet</span></div>
-        <div class="control-row"><span class="key">Fist</span><span>Black Hole</span></div>
-        <div class="control-row"><span class="key">Point</span><span>Attract particles</span></div>
-        <div class="control-row"><span class="key">Peace Sign</span><span>Torus shape</span></div>
-        <div class="control-row"><span class="key">Thumbs Up</span><span>Galaxy spiral</span></div>
-        <div class="control-row"><span class="key">Both Hands Close</span><span>DNA Helix</span></div>
-        <div class="control-row"><span class="key">Blink Eyes</span><span>Particle explosion</span></div>
-        <div class="control-row"><span class="key">Open Mouth</span><span>Amplify size</span></div>
-      </div>
+  <!-- Controls -->
+  <div id="help" class="help" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+    <div class="help-card">
+      <button id="help-close" class="help-close" type="button" aria-label="Close">&times;</button>
+      <h2 id="help-title">Controls</h2>
 
-      <div class="controls-section">
-        <h3>Mouse / Touch</h3>
-        <div class="control-row"><span class="key">Move</span><span>Direct particles</span></div>
-        <div class="control-row"><span class="key">Left Click</span><span>Black Hole</span></div>
-        <div class="control-row"><span class="key">Right Click</span><span>Torus shape</span></div>
-        <div class="control-row"><span class="key">1-7</span><span>Switch shapes</span></div>
-      </div>
+      <section>
+        <h3>Hands</h3>
+        <dl>
+          <dt>Open palm</dt><dd>Push particles away</dd>
+          <dt>Fist</dt><dd>Black hole: swallow everything</dd>
+          <dt>Point</dt><dd>Gather particles at your fingertip</dd>
+          <dt>Peace sign</dt><dd>Next shape</dd>
+          <dt>Thumbs up</dt><dd>Supernova burst</dd>
+          <dt>Two open palms</dt><dd>Move them apart or together to stretch the shape</dd>
+        </dl>
+      </section>
 
-      <div class="controls-section">
+      <section>
+        <h3>Face</h3>
+        <dl>
+          <dt>Move your head</dt><dd>Look around the shape (parallax)</dd>
+          <dt>Open mouth</dt><dd>Inflate</dd>
+          <dt>Smile</dt><dd>Turbulence</dd>
+          <dt>Close eyes ½ s</dt><dd>Burst (normal blinks are ignored)</dd>
+        </dl>
+      </section>
+
+      <section>
+        <h3>Mouse / touch</h3>
+        <dl>
+          <dt>Move</dt><dd>Stir</dd>
+          <dt>Hold left / hold finger</dt><dd>Black hole</dd>
+          <dt>Hold right / Shift + hold</dt><dd>Repel blast</dd>
+          <dt>Wheel / pinch</dt><dd>Zoom</dd>
+        </dl>
+      </section>
+
+      <section>
         <h3>Keyboard</h3>
-        <div class="control-row"><span class="key">H</span><span>Toggle HUD</span></div>
-        <div class="control-row"><span class="key">?</span><span>This overlay</span></div>
-        <div class="control-row"><span class="key">F</span><span>Fullscreen</span></div>
-      </div>
+        <dl>
+          <dt><kbd>1</kbd>–<kbd>8</kbd> · <kbd>←</kbd> <kbd>→</kbd></dt><dd>Shapes</dd>
+          <dt><kbd>Space</kbd></dt><dd>Burst</dd>
+          <dt><kbd>C</kbd></dt><dd>Camera on / off</dd>
+          <dt><kbd>P</kbd></dt><dd>Camera preview</dd>
+          <dt><kbd>H</kbd></dt><dd>Hide interface</dd>
+          <dt><kbd>F</kbd></dt><dd>Fullscreen</dd>
+        </dl>
+      </section>
 
-      <button class="close-btn" id="close-controls" aria-label="Close controls">&times;</button>
+      <p class="help-foot">Quality: add <code>?q=low</code>, <code>med</code>, <code>high</code> or <code>ultra</code> to the URL.</p>
     </div>
   </div>
+
+  <noscript><p class="noscript">This experience needs JavaScript and WebGL2.</p></noscript>
 
   <script type="module" src="/src/main.js"></script>
 </body>
